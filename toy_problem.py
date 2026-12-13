@@ -29,7 +29,7 @@ from pyquaternion import Quaternion
 
 np.random.seed(42) 
 
-DATASET_DIR = "data-v1"  # Update with your dataset directory
+DATASET_DIR = "../data-v1/"  # Update with your dataset directory
 nusc = NuScenes(version='v1.0-mini', dataroot=DATASET_DIR, verbose=True)
 
 sample = nusc.sample[0]   # all metadata of the first sample.
@@ -114,8 +114,7 @@ for channel in camera_channels:
     #plt.show()
 
 
-  
-  
+
 
 num_points = 1000 
 depth_range = [5, 50]  
@@ -129,6 +128,8 @@ im_h = 900
 
 def project_3d_2d(points_3d, im_w, im_h):
 
+    # points_3d is not 3 x N
+    
     for channel in camera_channels:
         
         front_tr  = camera_matrices[channel]["translation"]
@@ -140,9 +141,9 @@ def project_3d_2d(points_3d, im_w, im_h):
         
 
         Rt = np.concatenate([R,t],1)   # 3 x 4 
-        hpts = np.c_[points_3d, np.ones(len(points_3d))].T  # 4 x 1000
+        hpts = np.concatenate([points_3d, np.ones(points_3d.shape[1])[None, :]])   # 4 x N
         
-        c_proj =  Rt @ hpts  # 4 x 1000 
+        c_proj =  Rt @ hpts  # 3 x N
 
         m = c_proj[2,:] > 0
         c_proj = c_proj[:,m]
@@ -169,6 +170,75 @@ def project_3d_2d(points_3d, im_w, im_h):
                 projected_points_all_cameras[channel] = out
         
 
-project_3d_2d(points_3d, im_w, im_h)
+
+### real nuScenes data:
 
 
+from nuscenes.utils.data_classes import LidarPointCloud
+
+lidar_data = nusc.get("sample_data", sample["data"]["LIDAR_TOP"])
+lidar_path= lidar_data["filename"]
+
+
+
+print(lidar_path)
+
+pc = LidarPointCloud.from_file(DATASET_DIR+lidar_path)
+
+# pc.points   # 4 x 34688
+
+points_3d = pc.points[:3]   # 3 x N
+
+"""
+In [23]: points_3d.max(0)
+Out[23]: array([96.852745, 98.59201 , 19.028015], dtype=float32)
+
+In [24]: points_3d.min(0)
+Out[24]: array([-57.995846 , -96.290405 ,  -3.4167116], dtype=float32)
+"""
+
+
+lidar_calib_data  = nusc.get("calibrated_sensor", lidar_data["calibrated_sensor_token"]) 
+
+"""
+{'token': 'a183049901c24361a6b0b11b8013137c',
+ 'sensor_token': 'dc8b396651c05aedbb9cdaae573bb567',
+ 'translation': [0.943713, 0.0, 1.84023],
+ 'rotation': [0.7077955119163518,
+  -0.006492242056004365,
+  0.010646214713995808,
+  -0.7063073142877817],
+ 'camera_intrinsic': []}
+"""
+
+lidar_R = Quaternion(lidar_calib_data["rotation"]).rotation_matrix
+lidar_t = np.array(lidar_calib_data["translation"])[:,None]
+
+
+"""
+In [29]: lidar_R
+Out[29]: 
+array([[ 0.00203327, -0.99998053, -0.00589965],
+       [ 0.99970406,  0.00217566, -0.02422936],
+       [ 0.02424172, -0.00584864,  0.99968902]])
+
+
+so technically if i stand on the IMU frame:
+
+my x-axis should point to the Lidar's y-axis
+my y-axis should point opposite ways to the lidar x-axis 
+and z-axis should be the same
+
+"""
+
+# lte as lidar to ego
+
+
+Rt = np.concatenate([lidar_R,lidar_t],1)   # 3 x 4 
+
+real_points = np.concatenate([points_3d, np.ones(points_3d.shape[1])[None,:]], 0)
+
+ego_points = Rt @ real_points    # 3 x N
+
+
+project_3d_2d(ego_points, im_w, im_h)
